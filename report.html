@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EchoFrame · OFDM / ISAC</title>
+<style>
+*{box-sizing:border-box}
+body{background:#080f1e;color:#eaf2ff;margin:0;font:15px/1.5 system-ui,sans-serif;--muted:#9bafcb;--cyan:#58e2e7;--line:#273852}
+main{max-width:1200px;padding:0 4% 35px;margin:auto}
+header,.row,nav{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+header{padding:22px 0;border-bottom:1px solid var(--line)}header b{font-size:21px;letter-spacing:-1px;display:flex;align-items:center;gap:10px}
+small,output,.tag{font:13px/1.5 Consolas,monospace;color:var(--muted)}
+.tag{color:var(--cyan);letter-spacing:.12em}
+h1{font-size:clamp(28px,4vw,46px);margin:0 0 3px;letter-spacing:-.05em}h2{font-size:18px;letter-spacing:-.02em;margin:5px 0 10px}
+p{margin:3px 0;color:var(--muted)}.intro{margin:27px 0}
+nav{border:1px solid var(--line);border-radius:14px;background:#0f1c31;padding:14px 20px;margin-bottom:17px;font-weight:500}
+#levels{display:flex;gap:4px;flex-wrap:wrap}
+button{background:#1b2b45;border:none;color:#cdddf1;padding:8px 16px;cursor:pointer;font:600 14px Consolas,monospace;border-radius:7px}
+button[aria-pressed=true],button:hover{background:var(--cyan);color:#071627}
+section{background:#0f1c31;border:1px solid var(--line);border-radius:15px;min-width:0;padding:21px}
+.grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(295px,1fr);gap:17px}
+#map{width:100%;height:320px;cursor:crosshair;display:block}#iq{width:100%;height:180px;display:block}
+.ramp{display:inline-block;width:80px;height:9px;border-radius:3px;background:linear-gradient(90deg,#10152b,#27346c,#027996,#25d6c3,#ffde73,#fff)}
+#tooltip{display:block;text-align:center;height:26px;color:var(--cyan)}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:right;border-top:1px solid var(--line);padding:7px 0;font-size:13px}th{font-weight:400;color:var(--muted)}th:first-child,td:first-child{text-align:left}
+#ber{font-size:26px;color:var(--cyan);font-weight:600}code{display:block;overflow-wrap:anywhere;color:#f3f7ff;font:14px/1.6 Consolas,monospace;margin:3px 0 8px}
+.box{padding:12px 14px 5px;background:#081528;border:1px solid var(--line);border-radius:10px;margin-top:12px}
+footer{margin-top:18px;color:var(--muted);font-size:13px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}section,nav{padding:12px}#map{height:260px}button{padding:9px 10px}main{padding:0 3% 20px}.intro{margin:15px 0}#levels{gap:4px}#levels button{flex:1}#tooltip{font-size:11px}header{padding:14px 0}}
+</style>
+<main>
+<header><b><svg viewBox="0 0 38 34" width="38" height="34" aria-hidden="true" stroke="#58e2e7" stroke-width="3" fill="none" stroke-linecap="round"><path d="M3 14v6m6-11v16m6-21v26m6-18v10m6-15v20m6-13v6"/></svg>EchoFrame</b><span class="tag">ISAC &nbsp;/&nbsp; 28 GHz</span></header>
+<div class="intro"><h1>Один сигнал, два приёмника</h1><p>Меняйте уровень шума и сравнивайте отражения с качеством связи.</p></div>
+<nav aria-label="Выбор отношения сигнал/шум"><div>Сигнал / шум <small>дБ</small></div><div id="levels"></div><small id="grid"></small></nav>
+<div class="grid">
+<section>
+<div class="row"><span class="tag">01 / ЗОНДИРОВАНИЕ</span><small>−60 <i class="ramp"></i> +6 дБ</small></div>
+<h2>Дальность и радиальная скорость</h2>
+<canvas id="map" role="img" aria-label="Карта амплитуд отражённого сигнала"></canvas>
+<output id="tooltip"></output>
+<table><thead><tr><th>Пик</th><th>Дальность</th><th>Скорость</th><th>Амплитуда</th></tr></thead><tbody id="peaks"></tbody></table>
+</section>
+<section>
+<span class="tag">02 / СВЯЗЬ</span><h2>Сигнальное созвездие QPSK</h2>
+<canvas id="iq" role="img" aria-label="Синфазная и квадратурная составляющие принятых символов"></canvas>
+<div class="row"><p>Доля ошибок BER</p><output id="ber"></output></div>
+<small id="bits"></small>
+<div class="box"><small>Передано</small><code id="sent"></code><small>Принято</small><code id="received"></code></div>
+</section>
+</div>
+<footer id="notes"></footer>
+</main>
+<script>
+const data=/*FRAME_DATA*/null;
+const $=id=>document.getElementById(id);
+const palette=[[16,21,43],[39,52,108],[2,121,150],[37,214,195],[255,222,115],[255,255,255]];
+function color(db){
+  const pos=(db+60)/66*5,i=Math.min(4,Math.floor(pos)),a=palette[i],b=palette[i+1];
+  return 'rgb('+a.map((x,j)=>Math.round(x+(pos-i)*(b[j]-x))).join(',')+')';
+}
+function surface(id){
+  const canvas=$(id),w=canvas.clientWidth,h=canvas.clientHeight,dpr=window.devicePixelRatio||1;
+  canvas.width=w*dpr;canvas.height=h*dpr;
+  const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);ctx.font='12px Consolas,monospace';
+  return {ctx,w,h};
+}
+let frame;
+function draw(){
+  const {ctx,w,h}=surface('map'),x=42,y=23,W=w-55,H=h-70;
+  const dx=W/data.m,dy=H/data.cp;
+  ctx.fillStyle='#a9bddb';ctx.fillText('м',10,15);ctx.textAlign='center';
+  for(let r=0;r<data.cp;r++){
+    for(let j=0;j<data.m;j++){
+      ctx.fillStyle=color(frame.db[r][j]);
+      ctx.fillRect(x+j*dx,y+H-(r+1)*dy,dx+.5,dy+.5);
+    }
+    if(r%8===0||r===data.cp-1){
+      ctx.fillStyle='#a9bddb';ctx.fillText(Math.round(r*data.dr),x-23,y+H-(r+.5)*dy+4);
+    }
+  }
+  ctx.fillStyle='#a9bddb';
+  for(let j=0;j<data.m;j+=data.m/4) ctx.fillText(Math.round((j-data.m/2)*data.dv),x+dx*(j+.5),y+H+17);
+  ctx.fillText('Радиальная скорость, м/с',x+W/2,h-6);
+  ctx.strokeStyle='white';ctx.lineWidth=1.4;
+  frame.peaks.forEach(([r,d],i)=>{
+    const a=x+dx*(d+data.m/2+.5),b=y+H-(r+.5)*dy;
+    ctx.beginPath();ctx.arc(a,b,8,0,2*Math.PI);ctx.stroke();
+    ctx.fillStyle='white';ctx.fillText(i+1,a+(a>w-38?-15:15),b+4);
+  });
+  $('map').onpointermove=e=>{
+    const j=Math.floor((e.offsetX-x)/dx),r=data.cp-1-Math.floor((e.offsetY-y)/dy);
+    if(r<0||r>=data.cp||j<0||j>=data.m)return;
+    $('tooltip').value=(r*data.dr).toFixed(1)+' м  /  '+((j-data.m/2)*data.dv).toFixed(1)+' м/с  /  '+frame.db[r][j]+' дБ';
+  };
+  const {ctx:q,w:a,h:b}=surface('iq');
+  const scale=Math.min(a,b)/(2*Math.max(1.3,...frame.iq.flat().map(Math.abs))+.3);
+  q.translate(a/2,b/2);
+  q.strokeStyle='#385072';q.beginPath();q.moveTo(-a/2,0);q.lineTo(a/2,0);q.moveTo(0,-b/2);q.lineTo(0,b/2);q.stroke();
+  q.fillStyle='#bcd4f1';q.fillText('I',a/2-10,-7);q.fillText('Q',8,12-b/2);
+  q.fillStyle='rgba(80,232,230,.7)';
+  for(const [i,j] of frame.iq){q.beginPath();q.arc(i*scale,-j*scale,1.65,0,Math.PI*2);q.fill()}
+  q.strokeStyle='#ffe486';q.lineWidth=2;
+  for(const i of [-1,1])for(const j of [-1,1]){
+    const u=i*scale/Math.SQRT2,v=j*scale/Math.SQRT2;
+    q.strokeRect(u-3,v-3,6,6);
+  }
+}
+function hint(){$('tooltip').value='Наведите на карту, чтобы проверить ячейку'}
+function select(f){
+  frame=f;
+  [...$('levels').children].forEach((button,i)=>button.setAttribute('aria-pressed',data.frames[i]===f));
+  $('received').textContent=f.message;
+  $('ber').value=(100*f.errors/data.bits).toFixed(3)+'%';
+  $('bits').textContent='Ошибок в кадре  '+f.errors+' / '+data.bits+' бит';
+  $('peaks').innerHTML=f.peaks.map(([r,d],i)=>'<tr><td>0'+(i+1)+'</td><td>'+(r*data.dr).toFixed(1)+' м</td><td>'+(d*data.dv).toFixed(1)+' м/с</td><td>'+f.db[r][d+data.m/2]+' дБ</td></tr>').join('');
+  hint();draw();
+}
+if(data){
+  $('sent').textContent=data.message;
+  $('grid').textContent=data.n+' × '+data.m+' OFDM  ·  CP '+data.cp;
+  $('notes').textContent='Синтетические отражения  ·  '+data.targets.map(([r,v])=>r.toFixed(1)+' м при '+v+' м/с').join('   /   ')+'   ·   Шаг сетки '+data.dr.toFixed(2)+' м и '+data.dv.toFixed(2)+' м/с. Жёлтые квадраты показывают идеальные символы. Масштаб созвездия меняется автоматически.';
+  for(const f of data.frames){
+    const button=document.createElement('button');button.textContent=f.snr;
+    button.onclick=()=>select(f);$('levels').append(button);
+  }
+  select(data.frames.find(f=>f.snr===6)||data.frames[0]);
+  $('map').onpointerleave=hint;window.onresize=draw;
+}else $('notes').textContent='Шаблон отчёта. Запустите python echoframe.py и откройте index.html.';
+</script>
+</html>
